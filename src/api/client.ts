@@ -777,29 +777,43 @@ export const api = {
   },
 
   // Timetable Config (Smart Auto-Scheduler)
-  // Stored on the teacher's document so it works with existing Firestore rules
+  // Stored on the teacher's document with localStorage fallback if Firestore rules deny writes
   async getTimetableConfig(): Promise<TimetableConfig | null> {
     await ensureInitialized();
     const tid = getStoredTeacherId();
     if (!tid) return null;
-    const docRef = doc(firestore, 'teachers', String(tid));
-    const snap = await getDoc(docRef);
-    if (!snap.exists()) return null;
-    const data = snap.data()?.timetable_config;
-    if (!data) return null;
-    return {
-      teacher_id: Number(data.teacher_id || tid),
-      availability: Array.isArray(data.availability) ? data.availability : [],
-      buffer_minutes: Number(data.buffer_minutes) || 0,
-      requests: Array.isArray(data.requests) ? data.requests : [],
-      slots: Array.isArray(data.slots) ? data.slots : [],
-      updated_at: data.updated_at
-    };
+    const localKey = `tutor_timetable_config_${tid}`;
+    try {
+      const docRef = doc(firestore, 'teachers', String(tid));
+      const snap = await getDoc(docRef);
+      if (snap.exists()) {
+        const data = snap.data()?.timetable_config;
+        if (data) {
+          const cfg: TimetableConfig = {
+            teacher_id: Number(data.teacher_id || tid),
+            availability: Array.isArray(data.availability) ? data.availability : [],
+            buffer_minutes: Number(data.buffer_minutes) || 0,
+            requests: Array.isArray(data.requests) ? data.requests : [],
+            slots: Array.isArray(data.slots) ? data.slots : [],
+            updated_at: data.updated_at
+          };
+          localStorage.setItem(localKey, JSON.stringify(cfg));
+          return cfg;
+        }
+      }
+    } catch (err) {
+      console.warn('Firestore read failed for timetable, falling back to localStorage:', err);
+    }
+    try {
+      const raw = localStorage.getItem(localKey);
+      if (raw) return JSON.parse(raw) as TimetableConfig;
+    } catch {}
+    return null;
   },
 
   async saveTimetableConfig(
     config: Omit<TimetableConfig, 'teacher_id' | 'updated_at'>
-  ): Promise<TimetableConfig> {
+  ): Promise<TimetableConfig & { _savedLocallyOnly?: boolean }> {
     const tid = getStoredTeacherId();
     if (!tid) throw new Error('请先登录老师账号');
     const payload: TimetableConfig = {
@@ -810,11 +824,21 @@ export const api = {
       slots: config.slots,
       updated_at: new Date().toISOString()
     };
-    await setDoc(
-      doc(firestore, 'teachers', String(tid)),
-      { timetable_config: payload },
-      { merge: true }
-    );
-    return payload;
+    const localKey = `tutor_timetable_config_${tid}`;
+    localStorage.setItem(localKey, JSON.stringify(payload));
+    try {
+      await setDoc(
+        doc(firestore, 'teachers', String(tid)),
+        { timetable_config: payload },
+        { merge: true }
+      );
+      return payload;
+    } catch (err: any) {
+      if (err?.code === 'permission-denied' || String(err?.message || '').includes('permissions')) {
+        console.warn('Firestore permission denied for timetable write; saved locally.');
+        return { ...payload, _savedLocallyOnly: true };
+      }
+      throw err;
+    }
   }
 };

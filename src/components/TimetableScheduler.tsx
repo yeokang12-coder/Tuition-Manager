@@ -159,13 +159,17 @@ export const TimetableScheduler: React.FC<TimetableSchedulerProps> = ({
   ) => {
     try {
       setSaving(true);
-      await api.saveTimetableConfig({
+      const saved = await api.saveTimetableConfig({
         availability: override?.availability ?? availability,
         buffer_minutes: override?.bufferMinutes ?? bufferMinutes,
         requests: override?.requests ?? requests,
         slots: override?.slots ?? slots,
       });
-      showToast('已保存排课数据');
+      if (saved._savedLocallyOnly) {
+        showToast('已保存到本机（云端权限已过期，请更新 Firestore 规则）');
+      } else {
+        showToast('已保存排课数据');
+      }
     } catch (err: any) {
       alert(`保存失败: ${err.message}`);
     } finally {
