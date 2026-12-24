@@ -1,5 +1,5 @@
 import React from 'react';
-import { Calendar, Receipt, Users, BarChart3, Settings, Sparkles, User, RefreshCw, LogOut, Award } from 'lucide-react';
+import { Calendar, CalendarClock, Receipt, Users, BarChart3, Settings, Sparkles, User, RefreshCw, LogOut, Award } from 'lucide-react';
 import { Teacher } from '../types';
 
 interface NavbarProps {
@@ -23,6 +23,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const tabs = [
     { id: 'calendar', label: '课表与打卡', icon: Calendar },
+    { id: 'timetable', label: '智能排课', icon: CalendarClock },
     { id: 'receipt', label: '对账收据', icon: Receipt },
     { id: 'students', label: '学生管理', icon: Users },
     { id: 'annual', label: '年度总结', icon: Award },
@@ -134,7 +135,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       </header>
 
       {/* Mobile Bottom Navigation Bar */}
-      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-50 bg-white/95 backdrop-blur border-t border-slate-200 py-1 px-2 flex justify-around items-center shadow-lg">
+      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-50 bg-white/95 backdrop-blur border-t border-slate-200 py-1 px-1 flex justify-between items-center shadow-lg overflow-x-auto">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const active = currentTab === tab.id;

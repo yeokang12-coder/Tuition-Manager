@@ -21,7 +21,8 @@ import {
   BillReceipt,
   MonthStats,
   Teacher,
-  AnnualReport
+  AnnualReport,
+  TimetableConfig
 } from '../types';
 
 const TEACHER_STORAGE_KEY = 'tutor_current_teacher_id';
@@ -772,6 +773,42 @@ export const api = {
     };
 
     await setDoc(docRef, payload);
+    return payload;
+  },
+
+  // Timetable Config (Smart Auto-Scheduler)
+  async getTimetableConfig(): Promise<TimetableConfig | null> {
+    await ensureInitialized();
+    const tid = getStoredTeacherId();
+    if (!tid) return null;
+    const docRef = doc(firestore, 'timetables', String(tid));
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    return {
+      teacher_id: Number(data.teacher_id || tid),
+      availability: Array.isArray(data.availability) ? data.availability : [],
+      buffer_minutes: Number(data.buffer_minutes) || 0,
+      requests: Array.isArray(data.requests) ? data.requests : [],
+      slots: Array.isArray(data.slots) ? data.slots : [],
+      updated_at: data.updated_at
+    };
+  },
+
+  async saveTimetableConfig(
+    config: Omit<TimetableConfig, 'teacher_id' | 'updated_at'>
+  ): Promise<TimetableConfig> {
+    const tid = getStoredTeacherId();
+    if (!tid) throw new Error('请先登录老师账号');
+    const payload: TimetableConfig = {
+      teacher_id: tid,
+      availability: config.availability,
+      buffer_minutes: config.buffer_minutes,
+      requests: config.requests,
+      slots: config.slots,
+      updated_at: new Date().toISOString()
+    };
+    await setDoc(doc(firestore, 'timetables', String(tid)), payload);
     return payload;
   }
 };

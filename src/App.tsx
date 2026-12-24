@@ -6,6 +6,7 @@ import { StudentManager } from './components/StudentManager';
 import { StatsDashboard } from './components/StatsDashboard';
 import { SettingsView } from './components/SettingsView';
 import { AnnualReportView } from './components/AnnualReportView';
+import { TimetableScheduler } from './components/TimetableScheduler';
 import { LoginModal } from './components/LoginModal';
 import { Student, TutorProfile, MonthStats, Teacher } from './types';
 import { api, removeStoredTeacherId } from './api/client';
@@ -193,6 +194,14 @@ export const App: React.FC = () => {
                 students={students}
                 initialStudentFilter={calendarStudentFilter}
                 onRefreshStats={refreshStats}
+              />
+            )}
+
+            {currentTab === 'timetable' && (
+              <TimetableScheduler
+                students={students}
+                tutorProfile={profile}
+                onRefreshStudents={refreshStudents}
               />
             )}
 

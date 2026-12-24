@@ -119,6 +119,50 @@ export interface Teacher {
   created_at?: string;
 }
 
+export interface DayAvailability {
+  day_of_week: number; // 0: 周日, 1: 周一 ... 6: 周六
+  enabled: boolean;
+  start_time: string; // HH:mm
+  end_time: string;   // HH:mm
+}
+
+export interface ScheduleRequirement {
+  id: string;
+  kind: 'one_on_one' | 'group';
+  title: string;
+  subject: string;
+  student_ids: number[];
+  sessions_per_week: number;
+  duration_hours: number;
+  preferred_days: number[]; // empty means any enabled day
+  preferred_period: 'any' | 'morning' | 'afternoon' | 'evening';
+  color: string;
+}
+
+export interface TimetableSlot {
+  id: string;
+  request_id: string;
+  kind: 'one_on_one' | 'group';
+  title: string;
+  subject: string;
+  student_ids: number[];
+  day_of_week: number; // 0: 周日, 1: 周一 ... 6: 周六
+  start_time: string;  // HH:mm
+  end_time: string;    // HH:mm
+  duration_hours: number;
+  color: string;
+  locked?: boolean;
+}
+
+export interface TimetableConfig {
+  teacher_id: number;
+  availability: DayAvailability[];
+  buffer_minutes: number;
+  requests: ScheduleRequirement[];
+  slots: TimetableSlot[];
+  updated_at?: string;
+}
+
 export type AnnualReportTone = 'warm' | 'professional' | 'concise';
 
 export interface AnnualReportRatings {
