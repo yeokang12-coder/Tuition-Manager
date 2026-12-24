@@ -777,14 +777,16 @@ export const api = {
   },
 
   // Timetable Config (Smart Auto-Scheduler)
+  // Stored on the teacher's document so it works with existing Firestore rules
   async getTimetableConfig(): Promise<TimetableConfig | null> {
     await ensureInitialized();
     const tid = getStoredTeacherId();
     if (!tid) return null;
-    const docRef = doc(firestore, 'timetables', String(tid));
+    const docRef = doc(firestore, 'teachers', String(tid));
     const snap = await getDoc(docRef);
     if (!snap.exists()) return null;
-    const data = snap.data();
+    const data = snap.data()?.timetable_config;
+    if (!data) return null;
     return {
       teacher_id: Number(data.teacher_id || tid),
       availability: Array.isArray(data.availability) ? data.availability : [],
@@ -808,7 +810,11 @@ export const api = {
       slots: config.slots,
       updated_at: new Date().toISOString()
     };
-    await setDoc(doc(firestore, 'timetables', String(tid)), payload);
+    await setDoc(
+      doc(firestore, 'teachers', String(tid)),
+      { timetable_config: payload },
+      { merge: true }
+    );
     return payload;
   }
 };
