@@ -1,4 +1,4 @@
-import { DayAvailability, ScheduleRequirement, TimetableSlot } from '../types';
+import { DayAvailability, ScheduleRequirement, TimetableSlot, Student } from '../types';
 
 export const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0]; // 周一 -> 周日
 
@@ -343,5 +343,165 @@ export function runAutoSchedule(
       return timeToMinutes(a.start_time) - timeToMinutes(b.start_time);
     }),
     unscheduled,
+  };
+}
+
+export interface StudentSyncResult {
+  requests: ScheduleRequirement[];
+  slots: TimetableSlot[];
+  changed: boolean;
+  addedStudents: number;
+  importedSlots: number;
+}
+
+/**
+ * Keeps timetable requests and slots synchronized with Student Management records.
+ * - Updates renamed student titles
+ * - Removes deleted students from one-on-one requests/slots and group student_ids
+ * - Automatically creates one-on-one requirements (and locked slots from weekly_schedules)
+ *   for students that don't yet exist in the timetable (or when forcePull is true).
+ */
+export function syncTimetableWithStudents(
+  students: Student[],
+  currentRequests: ScheduleRequirement[],
+  currentSlots: TimetableSlot[],
+  forcePull = false
+): StudentSyncResult {
+  const studentMap = new Map(students.map(s => [s.id, s]));
+  let changed = false;
+  let addedStudents = 0;
+  let importedSlots = 0;
+
+  let nextRequests: ScheduleRequirement[] = [];
+  for (const req of currentRequests) {
+    if (req.kind === 'one_on_one') {
+      const sid = req.student_ids[0];
+      const st = studentMap.get(sid);
+      if (!st) {
+        changed = true;
+        continue; // Student deleted
+      }
+      if (forcePull) {
+        changed = true;
+        continue; // Will recreate fresh from student record below
+      }
+      if (req.title !== st.name) {
+        nextRequests.push({ ...req, title: st.name });
+        changed = true;
+      } else {
+        nextRequests.push(req);
+      }
+    } else {
+      const validIds = req.student_ids.filter(id => studentMap.has(id));
+      if (validIds.length !== req.student_ids.length) {
+        nextRequests.push({ ...req, student_ids: validIds });
+        changed = true;
+      } else {
+        nextRequests.push(req);
+      }
+    }
+  }
+
+  let nextSlots: TimetableSlot[] = [];
+  const validReqIds = new Set(nextRequests.map(r => r.id));
+  for (const slot of currentSlots) {
+    if (slot.kind === 'one_on_one') {
+      const sid = slot.student_ids[0];
+      const st = studentMap.get(sid);
+      if (!st || !validReqIds.has(slot.request_id)) {
+        changed = true;
+        continue;
+      }
+      if (slot.title !== st.name) {
+        nextSlots.push({ ...slot, title: st.name });
+        changed = true;
+      } else {
+        nextSlots.push(slot);
+      }
+    } else {
+      const validIds = slot.student_ids.filter(id => studentMap.has(id));
+      if (validIds.length !== slot.student_ids.length) {
+        nextSlots.push({ ...slot, student_ids: validIds });
+        changed = true;
+      } else {
+        nextSlots.push(slot);
+      }
+    }
+  }
+
+  // Track which students already have a 1-on-1 request (or group membership if not forcePull)
+  const existingSingleIds = new Set(
+    nextRequests.filter(r => r.kind === 'one_on_one').flatMap(r => r.student_ids)
+  );
+  const existingGroupIds = new Set(
+    nextRequests.filter(r => r.kind === 'group').flatMap(r => r.student_ids)
+  );
+
+  students.forEach((st, idx) => {
+    const alreadySingle = existingSingleIds.has(st.id);
+    const alreadyInGroup = existingGroupIds.has(st.id);
+    if (alreadySingle) return;
+    if (!forcePull && alreadyInGroup) return;
+
+    const ws = st.weekly_schedules || [];
+    const firstSub = (ws[0]?.subject || (st.subjects || '').split(/[、,，/]/)[0] || '补习').trim();
+    const dur = ws[0]?.duration_hours || 1.5;
+    const count = ws.length > 0 ? ws.length : 1;
+    const color = SLOT_COLORS[(nextRequests.length + idx) % SLOT_COLORS.length];
+    const reqId = makeRequestId();
+
+    const newReq: ScheduleRequirement = {
+      id: reqId,
+      kind: 'one_on_one',
+      title: st.name,
+      subject: firstSub,
+      student_ids: [st.id],
+      sessions_per_week: count,
+      duration_hours: dur,
+      preferred_days: [],
+      preferred_period: 'any',
+      color,
+    };
+    nextRequests.push(newReq);
+    changed = true;
+    addedStudents++;
+
+    // Bring over existing fixed weekly_schedules from Student Management as locked slots
+    if (ws.length > 0) {
+      for (const w of ws) {
+        nextSlots.push({
+          id: makeSlotId(),
+          request_id: reqId,
+          kind: 'one_on_one',
+          title: st.name,
+          subject: (w.subject || firstSub).trim(),
+          student_ids: [st.id],
+          day_of_week: w.day_of_week,
+          start_time: w.start_time,
+          end_time: w.end_time,
+          duration_hours: w.duration_hours || dur,
+          color,
+          locked: true,
+        });
+        importedSlots++;
+      }
+    }
+  });
+
+  if (changed) {
+    nextSlots = nextSlots.sort((a, b) => {
+      const da = DAY_ORDER.indexOf(a.day_of_week);
+      const db = DAY_ORDER.indexOf(b.day_of_week);
+      if (da !== db) return da - db;
+      return timeToMinutes(a.start_time) - timeToMinutes(b.start_time);
+    });
+  }
+
+  return {
+    requests: nextRequests,
+    slots: nextSlots,
+    changed,
+    addedStudents,
+    importedSlots,
   };
 }

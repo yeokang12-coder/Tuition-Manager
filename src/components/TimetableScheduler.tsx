@@ -40,6 +40,7 @@ import {
   makeRequestId,
   runAutoSchedule,
   checkSlotConflict,
+  syncTimetableWithStudents,
   UnscheduledItem,
 } from '../utils/autoScheduler';
 
@@ -117,21 +118,41 @@ export const TimetableScheduler: React.FC<TimetableSchedulerProps> = ({
     setTimeout(() => setSaveToast(null), 2800);
   };
 
-  // Load saved config from Firestore
+  // Load saved config from Firestore and auto-sync with Student Management
   useEffect(() => {
     const loadConfig = async () => {
       try {
         setLoading(true);
         const cfg = await api.getTimetableConfig();
-        if (cfg) {
-          setAvailability(
-            cfg.availability && cfg.availability.length === 7
-              ? cfg.availability
-              : DEFAULT_AVAILABILITY
-          );
-          setBufferMinutes(cfg.buffer_minutes || 0);
-          setRequests(cfg.requests || []);
-          setSlots(cfg.slots || []);
+        const baseAvail =
+          cfg?.availability && cfg.availability.length === 7
+            ? cfg.availability
+            : DEFAULT_AVAILABILITY;
+        const baseBuffer = cfg?.buffer_minutes || 0;
+        const baseReqs = cfg?.requests || [];
+        const baseSlots = cfg?.slots || [];
+
+        const synced = syncTimetableWithStudents(students, baseReqs, baseSlots, false);
+
+        setAvailability(baseAvail);
+        setBufferMinutes(baseBuffer);
+        setRequests(synced.requests);
+        setSlots(synced.slots);
+
+        if (synced.changed && students.length > 0) {
+          await api.saveTimetableConfig({
+            availability: baseAvail,
+            buffer_minutes: baseBuffer,
+            requests: synced.requests,
+            slots: synced.slots,
+          });
+          if (synced.importedSlots > 0) {
+            showToast(
+              `已自动同步 ${synced.addedStudents} 位学生及 ${synced.importedSlots} 节固定上课时间`
+            );
+          } else if (synced.addedStudents > 0) {
+            showToast(`已自动同步 ${synced.addedStudents} 位新学生到排课需求`);
+          }
         }
       } catch (err) {
         console.error('Error loading timetable config:', err);
@@ -140,7 +161,7 @@ export const TimetableScheduler: React.FC<TimetableSchedulerProps> = ({
       }
     };
     loadConfig();
-  }, []);
+  }, [students.length]);
 
   // Default selected student
   useEffect(() => {
@@ -177,47 +198,25 @@ export const TimetableScheduler: React.FC<TimetableSchedulerProps> = ({
     }
   };
 
-  // Import existing students into requests
-  const handleImportFromStudents = () => {
+  // Force pull latest students & fixed weekly_schedules from Student Management
+  const handleImportFromStudents = async () => {
     if (students.length === 0) {
       alert('当前没有学生，请先在「学生管理」中添加学生。');
       return;
     }
 
-    const existingSingleStudentIds = new Set(
-      requests.filter(r => r.kind === 'one_on_one').flatMap(r => r.student_ids)
+    const confirmed = window.confirm(
+      '将从「学生管理」重新同步所有学生资料和每周固定上课时间（一对一课程将更新为学生档案里的最新时间，多人小班课保留不变）。\n\n确定继续吗？'
     );
+    if (!confirmed) return;
 
-    const added: ScheduleRequirement[] = [];
-    students.forEach((st, idx) => {
-      if (existingSingleStudentIds.has(st.id)) return;
-      const ws = st.weekly_schedules || [];
-      const firstSub = (ws[0]?.subject || st.subjects.split(/[、,，/]/)[0] || '补习').trim();
-      const dur = ws[0]?.duration_hours || 1.5;
-      const count = ws.length > 0 ? ws.length : 1;
-
-      added.push({
-        id: makeRequestId(),
-        kind: 'one_on_one',
-        title: st.name,
-        subject: firstSub,
-        student_ids: [st.id],
-        sessions_per_week: count,
-        duration_hours: dur,
-        preferred_days: [],
-        preferred_period: 'any',
-        color: SLOT_COLORS[(requests.length + idx) % SLOT_COLORS.length],
-      });
-    });
-
-    if (added.length === 0) {
-      showToast('所有学生均已在排课需求列表中');
-      return;
-    }
-
-    const next = [...requests, ...added];
-    setRequests(next);
-    showToast(`已导入 ${added.length} 位学生的排课需求`);
+    const synced = syncTimetableWithStudents(students, requests, slots, true);
+    setRequests(synced.requests);
+    setSlots(synced.slots);
+    await handleSave({ requests: synced.requests, slots: synced.slots });
+    showToast(
+      `已同步 ${students.length} 位学生，导入 ${synced.importedSlots} 节固定上课时间（已锁定）`
+    );
   };
 
   // Run smart auto-schedule
@@ -1022,7 +1021,7 @@ export const TimetableScheduler: React.FC<TimetableSchedulerProps> = ({
                   onClick={handleImportFromStudents}
                   className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-all"
                 >
-                  从现有学生导入
+                  从学生档案同步
                 </button>
                 <button
                   onClick={() => openAddReqModal('one_on_one')}
