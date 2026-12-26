@@ -392,7 +392,7 @@ export function syncTimetableWithStudents(
 
   for (const req of currentRequests) {
     if (req.kind === 'one_on_one') {
-      const sid = req.student_ids[0];
+      const sid = Number(req.student_ids[0]);
       const st = studentMap.get(sid);
       if (!st) {
         changed = true;
@@ -403,10 +403,21 @@ export function syncTimetableWithStudents(
 
       const ws = st.weekly_schedules || [];
       const currentWsSig = getWeeklySchedulesSig(ws);
+      const currentStudentSlotsSig = getWeeklySchedulesSig(
+        currentSlots
+          .filter(s => s.kind === 'one_on_one' && s.request_id === req.id)
+          .map(s => ({
+            day_of_week: s.day_of_week,
+            start_time: s.start_time,
+            end_time: s.end_time,
+            duration_hours: s.duration_hours,
+            subject: s.subject,
+          }))
+      );
 
-      // Force pull OR student's weekly_schedules changed since last sync (and is non-empty)
+      // Force pull OR student's weekly_schedules differ from the actual slots currently on the timetable
       const shouldReplaceFromStudent =
-        forcePull || (ws.length > 0 && req.synced_ws_sig !== currentWsSig);
+        forcePull || (ws.length > 0 && currentStudentSlotsSig !== currentWsSig);
 
       if (shouldReplaceFromStudent) {
         changed = true;
@@ -436,7 +447,7 @@ export function syncTimetableWithStudents(
   const validReqIds = new Set(nextRequests.map(r => r.id));
   for (const slot of currentSlots) {
     if (slot.kind === 'one_on_one') {
-      const sid = slot.student_ids[0];
+      const sid = Number(slot.student_ids[0]);
       const st = studentMap.get(sid);
       if (!st || replacedReqIds.has(slot.request_id) || !validReqIds.has(slot.request_id)) {
         changed = true;

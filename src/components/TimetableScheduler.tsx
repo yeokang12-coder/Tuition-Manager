@@ -429,7 +429,29 @@ export const TimetableScheduler: React.FC<TimetableSchedulerProps> = ({
     );
   }, [editingSlot, slotDay, slotStart, slotEnd, slots, bufferMinutes]);
 
-  const handleSaveSlotEdit = (e: React.FormEvent) => {
+  const syncSingleStudentFromSlots = async (studentId: number, allSlots: TimetableSlot[]) => {
+    const st = studentMap.get(studentId);
+    if (!st) return;
+    const stSlots = allSlots.filter(
+      s => s.kind === 'one_on_one' && s.student_ids.includes(studentId)
+    );
+    const weeklySchedules = stSlots.map(s => ({
+      day_of_week: s.day_of_week,
+      start_time: s.start_time,
+      end_time: s.end_time,
+      duration_hours: s.duration_hours,
+      subject: s.subject,
+      rate: st.default_rate,
+    }));
+    try {
+      await api.updateStudent(studentId, { weekly_schedules: weeklySchedules });
+      onRefreshStudents();
+    } catch (err) {
+      console.warn('Failed to auto-sync slot change back to student:', err);
+    }
+  };
+
+  const handleSaveSlotEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingSlot) return;
     if (slotEditConflict.hasConflict) {
@@ -451,14 +473,21 @@ export const TimetableScheduler: React.FC<TimetableSchedulerProps> = ({
     );
     setSlots(next);
     setEditingSlot(null);
-    handleSave({ slots: next });
+    await handleSave({ slots: next });
+    if (editingSlot.kind === 'one_on_one' && editingSlot.student_ids[0]) {
+      await syncSingleStudentFromSlots(editingSlot.student_ids[0], next);
+    }
   };
 
-  const handleDeleteSlot = (slotId: string) => {
+  const handleDeleteSlot = async (slotId: string) => {
+    const target = slots.find(s => s.id === slotId);
     const next = slots.filter(s => s.id !== slotId);
     setSlots(next);
     setEditingSlot(null);
-    handleSave({ slots: next });
+    await handleSave({ slots: next });
+    if (target?.kind === 'one_on_one' && target.student_ids[0]) {
+      await syncSingleStudentFromSlots(target.student_ids[0], next);
+    }
   };
 
   // Export PNG / Copy Image
