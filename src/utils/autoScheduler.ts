@@ -351,15 +351,28 @@ export interface StudentSyncResult {
   slots: TimetableSlot[];
   changed: boolean;
   addedStudents: number;
+  updatedStudents: number;
   importedSlots: number;
+}
+
+/**
+ * Deterministic signature for a student's weekly_schedules array.
+ */
+export function getWeeklySchedulesSig(ws?: Student['weekly_schedules']): string {
+  if (!ws || ws.length === 0) return '';
+  return [...ws]
+    .map(w => `${w.day_of_week}|${w.start_time}|${w.end_time}|${(w.subject || '').trim()}`)
+    .sort()
+    .join(';');
 }
 
 /**
  * Keeps timetable requests and slots synchronized with Student Management records.
  * - Updates renamed student titles
  * - Removes deleted students from one-on-one requests/slots and group student_ids
- * - Automatically creates one-on-one requirements (and locked slots from weekly_schedules)
- *   for students that don't yet exist in the timetable (or when forcePull is true).
+ * - Whenever a student has weekly_schedules that differ from the last synced signature
+ *   (or when forcePull is true), updates their one-on-one request and locked slots to match!
+ * - Automatically creates one-on-one requirements for newly added students.
  */
 export function syncTimetableWithStudents(
   students: Student[],
@@ -370,21 +383,38 @@ export function syncTimetableWithStudents(
   const studentMap = new Map(students.map(s => [s.id, s]));
   let changed = false;
   let addedStudents = 0;
+  let updatedStudents = 0;
   let importedSlots = 0;
 
   let nextRequests: ScheduleRequirement[] = [];
+  const replacedReqIds = new Set<string>();
+  const existingColorByStudent = new Map<number, string>();
+
   for (const req of currentRequests) {
     if (req.kind === 'one_on_one') {
       const sid = req.student_ids[0];
       const st = studentMap.get(sid);
       if (!st) {
         changed = true;
+        replacedReqIds.add(req.id);
         continue; // Student deleted
       }
-      if (forcePull) {
+      existingColorByStudent.set(sid, req.color);
+
+      const ws = st.weekly_schedules || [];
+      const currentWsSig = getWeeklySchedulesSig(ws);
+
+      // Force pull OR student's weekly_schedules changed since last sync (and is non-empty)
+      const shouldReplaceFromStudent =
+        forcePull || (ws.length > 0 && req.synced_ws_sig !== currentWsSig);
+
+      if (shouldReplaceFromStudent) {
         changed = true;
+        replacedReqIds.add(req.id);
+        if (!forcePull) updatedStudents++;
         continue; // Will recreate fresh from student record below
       }
+
       if (req.title !== st.name) {
         nextRequests.push({ ...req, title: st.name });
         changed = true;
@@ -408,7 +438,7 @@ export function syncTimetableWithStudents(
     if (slot.kind === 'one_on_one') {
       const sid = slot.student_ids[0];
       const st = studentMap.get(sid);
-      if (!st || !validReqIds.has(slot.request_id)) {
+      if (!st || replacedReqIds.has(slot.request_id) || !validReqIds.has(slot.request_id)) {
         changed = true;
         continue;
       }
@@ -440,14 +470,18 @@ export function syncTimetableWithStudents(
   students.forEach((st, idx) => {
     const alreadySingle = existingSingleIds.has(st.id);
     const alreadyInGroup = existingGroupIds.has(st.id);
-    if (alreadySingle) return;
-    if (!forcePull && alreadyInGroup) return;
-
     const ws = st.weekly_schedules || [];
+    const currentWsSig = getWeeklySchedulesSig(ws);
+
+    if (alreadySingle) return;
+    if (!forcePull && alreadyInGroup && ws.length === 0) return;
+
     const firstSub = (ws[0]?.subject || (st.subjects || '').split(/[、,，/]/)[0] || '补习').trim();
     const dur = ws[0]?.duration_hours || 1.5;
     const count = ws.length > 0 ? ws.length : 1;
-    const color = SLOT_COLORS[(nextRequests.length + idx) % SLOT_COLORS.length];
+    const color =
+      existingColorByStudent.get(st.id) ||
+      SLOT_COLORS[(nextRequests.length + idx) % SLOT_COLORS.length];
     const reqId = makeRequestId();
 
     const newReq: ScheduleRequirement = {
@@ -461,10 +495,13 @@ export function syncTimetableWithStudents(
       preferred_days: [],
       preferred_period: 'any',
       color,
+      synced_ws_sig: currentWsSig,
     };
     nextRequests.push(newReq);
     changed = true;
-    addedStudents++;
+    if (!existingColorByStudent.has(st.id)) {
+      addedStudents++;
+    }
 
     // Bring over existing fixed weekly_schedules from Student Management as locked slots
     if (ws.length > 0) {
@@ -502,6 +539,7 @@ export function syncTimetableWithStudents(
     slots: nextSlots,
     changed,
     addedStudents,
+    updatedStudents,
     importedSlots,
   };
 }

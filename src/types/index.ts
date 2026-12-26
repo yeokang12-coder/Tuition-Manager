@@ -137,6 +137,7 @@ export interface ScheduleRequirement {
   preferred_days: number[]; // empty means any enabled day
   preferred_period: 'any' | 'morning' | 'afternoon' | 'evening';
   color: string;
+  synced_ws_sig?: string; // Tracks last synced Student.weekly_schedules signature
 }
 
 export interface TimetableSlot {

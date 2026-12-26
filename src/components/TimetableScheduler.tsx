@@ -118,6 +118,20 @@ export const TimetableScheduler: React.FC<TimetableSchedulerProps> = ({
     setTimeout(() => setSaveToast(null), 2800);
   };
 
+  const studentsSyncKey = useMemo(
+    () =>
+      students
+        .map(s => {
+          const ws = (s.weekly_schedules || [])
+            .map(w => `${w.day_of_week}-${w.start_time}-${w.end_time}-${w.subject}`)
+            .sort()
+            .join(',');
+          return `${s.id}:${s.name}:${s.subjects}:${ws}`;
+        })
+        .join('|'),
+    [students]
+  );
+
   // Load saved config from Firestore and auto-sync with Student Management
   useEffect(() => {
     const loadConfig = async () => {
@@ -146,7 +160,11 @@ export const TimetableScheduler: React.FC<TimetableSchedulerProps> = ({
             requests: synced.requests,
             slots: synced.slots,
           });
-          if (synced.importedSlots > 0) {
+          if (synced.updatedStudents > 0) {
+            showToast(
+              `已自动更新 ${synced.updatedStudents} 位学生的固定上课时间`
+            );
+          } else if (synced.importedSlots > 0) {
             showToast(
               `已自动同步 ${synced.addedStudents} 位学生及 ${synced.importedSlots} 节固定上课时间`
             );
@@ -161,7 +179,7 @@ export const TimetableScheduler: React.FC<TimetableSchedulerProps> = ({
       }
     };
     loadConfig();
-  }, [students.length]);
+  }, [studentsSyncKey]);
 
   // Default selected student
   useEffect(() => {
